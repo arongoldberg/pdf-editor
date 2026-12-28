@@ -1,5 +1,5 @@
 // The page: shows pages, collects edits as plain data (S), and asks the engine to draw and save.
-import { inkOps, fontName, linkTarget, linkMirror, linkFollow, linkShift } from "./shared.js";
+import { inkOps, fontName, linkTarget, linkMirror, linkFollow, linkShift, findAddresses } from "./shared.js";
 import * as files from "./files.js";
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -221,7 +221,7 @@ function decorate(x) {
   if (L.contains(act) && act.classList.contains("fd")) { objects(x); return; }
   if (!texts.has(n)) texts.set(n, eng("text", { p: n }).then(t => { texts.set(n, t); decorate(x); if (n === pageOfCur()?.n) bar(true); return t; }).catch(() => texts.set(n, [])));
   if (!forms.has(n)) forms.set(n, eng("fields", { p: n }).then(f => { forms.set(n, f); decorate(x); if (f.length) redraw(n); return f; }).catch(() => forms.set(n, [])));
-  if (!linked.has(n)) linked.set(n, eng("links", { p: n }).then(k => { linked.set(n, k); if (k.length) { decorate(x); if (line?.n === n && !line.held) { line.held = held(); bar(true); } } return k; }).catch(() => linked.set(n, [])));
+  if (!linked.has(n)) linked.set(n, eng("links", { p: n }).then(k => { linked.set(n, k); if (n === pageOfCur()?.n && !line && !sel) bar(true); if (k.length) { decorate(x); if (line?.n === n && !line.held) { line.held = held(); bar(true); } } return k; }).catch(() => linked.set(n, [])));
   L.replaceChildren();
   if (Array.isArray(texts.get(n)) && !info.locked) for (const l of texts.get(n)) if (l.ok) {
     const e = (S.edits[n] || []).find(e => e.i === l.i), [x0, y0, x1, y1] = l.bbox, b = el("button", { className: "ln" + (e ? " done" : "") + (line?.n === n && line.i === l.i ? " on" : ""), style: `left:${x0 - 1}px;top:${y0}px;width:${x1 - x0 + 2}px;height:${y1 - y0}px` });
@@ -411,9 +411,36 @@ function lineLinks() {
   const pickOne = s && el("label", { className: "one" }, "Link on", s);
   return [linkRow(name(q), goal(n, q), to => { begin(); retarget(n, q, to); const m = linkMirror(wordsAt(entry()?.text ?? line.l.text, q), to); if (m) { q.m = m; q.first = to; } else { delete q.m; delete q.first; } if (q.k === undefined) setLine({}); else { buttons(); marks(xOf(n)); } }, () => { begin(); if (q.k === undefined) { line.held = line.held.filter(o => o !== q); setLine({}); } else retarget(n, q, ""); line.pick = 0; settle(); begin(); marks(xOf(n)); bar(); }, pickOne)];
 }
-function addLink() { // on the selected words, or on the whole line
+/* every address written out on a page that has no link yet */
+function unlinked(n, only) { // {add: [{l, links}], objs, count, cut}: cut is how many seem to run on to the next line, which are left alone
+  const T = texts.get(n), out = { add: [], objs: [], count: 0, cut: 0 }; if (!S || info.locked || !Array.isArray(T) || !Array.isArray(linked.get(n))) return out;
+  const right = Math.max(0, ...T.map(l => l.bbox[2]));
+  T.forEach(l => {
+    if (!l.ok || (only !== undefined && l.i !== only)) return; const e = editsOf(n).find(e => e.i === l.i), text = e ? e.text : l.text, base = heldBy(n, l), has = (e && !e.links ? linkShift(base, l.text, e.text) : base), on = has.filter(q => q.e > q.s && goal(n, q)), links = [];
+    for (const a of findAddresses(text)) {
+      if (on.some(q => q.s < a.e && q.e > a.s)) continue; const h = l.bbox[3] - l.bbox[1], next = a.last && T.find(o => o !== l && o.bbox[1] > l.bbox[1] + h * .5 && o.bbox[1] < l.bbox[1] + h * 2.2 && Math.abs(o.bbox[0] - l.bbox[0]) < h * 12 && !/^\s/.test(o.text));
+      if (next && (a.last === "cut" || (l.bbox[2] > right - h * 2.5 && /^(?![\d–./-]+(\s|$))[^\s]*[/_=&?%\d-][^\s]*(\s|$)/.test(next.text) && !findAddresses(next.text.split(/\s/)[0]).length))) { out.cut++; continue; }
+      links.push({ s: a.s, e: a.e, to: a.to });
+    }
+    if (links.length) { out.add.push({ l, has, links }); out.count += links.length; }
+  });
+  if (only === undefined) for (const o of S.objs[n] || []) if (o.t === "text" && o.link === undefined) { const t = o.text.trim(), a = findAddresses(t); if (a.length === 1 && a[0].s === 0 && a[0].e === [...t].length) { out.objs.push({ o, to: a[0].to }); out.count++; } }
+  return out;
+}
+const plural = (k, w) => `${k} ${w}${k === 1 ? "" : "es"}`;
+function linkAll(n) {
+  const u = unlinked(n); if (!u.count) return;
+  change(() => {
+    for (const { l, has, links } of u.add) { const E = S.edits[n] ||= [], k = E.findIndex(e => e.i === l.i), e = { text: plain(l), i: l.i, ...E[k], links: [...clean(has), ...links].sort((a, b) => a.s - b.s) }; if (k >= 0) E[k] = e; else E.push(e); }
+    for (const { o, to } of u.objs) o.link = to;
+  });
+  redraw(n); bar(); toast(`Linked ${plural(u.count, "address")}. ` + (u.cut ? `${u.cut === 1 ? "One more runs" : u.cut + " more run"} on to the next line, so select the words and tap Add link there.` : "Undo takes " + (u.count === 1 ? "it" : "them") + " off again."), u.cut ? 9000 : 6000);
+}
+function addLink() { // on the selected words, else on every address in the line, else on the whole line
   const t = $("typed"), v = t.value, L = live(); let s = [...v.slice(0, t.selectionStart)].length, e = [...v.slice(0, t.selectionEnd)].length; const A = [...v];
-  if (s === e) { if (L.length) return toast("Select the words to link first."); s = 0; e = A.length; } while (s < e && !A[s].trim()) s++; while (e > s && !A[e - 1].trim()) e--; if (s >= e) return;
+  if (s === e) {
+    const u = unlinked(line.n, line.i).add[0]; if (u) { begin(); line.held = [...(line.held || []), ...u.links.map(q => { const m = linkMirror(wordsAt(v, q), q.to); return { ...q, ...(m && { m, first: q.to }) }; })].sort((a, b) => a.s - b.s); line.pick = 0; setLine({}); bar(); return u.links.length > 1 && toast(`Linked ${plural(u.links.length, "address")}.`); }
+    if (L.length) return toast("Select the words to link first."); s = 0; e = A.length; } while (s < e && !A[s].trim()) s++; while (e > s && !A[e - 1].trim()) e--; if (s >= e) return;
   const over = L.filter(q => q.s < e && q.e > s); begin(); for (const q of over) if (q.k !== undefined) retarget(line.n, q, ""); const words = A.slice(s, e).join(""), found = target(words), to = found && (!/^tel:/.test(found) || found.length > 13) ? found : "", m = to && linkMirror(words, to), q = { s, e, to, ...(m && { m, first: to }) };
   line.held = [...(line.held || []).filter(q => !over.includes(q)), q].sort((a, b) => a.s - b.s); line.pick = live().indexOf(q); setLine({}); bar(); if (!to) $("goes").focus();
 }
@@ -493,6 +520,7 @@ function bar(soft) { // soft: leave the box alone while someone is typing in it
   } else if (info.locked) kids.push(hint(info.canFill ? "Tap a field to fill it in. The rest of this PDF is locked by its author." : "This PDF is locked by its author. You can only read it."));
   else if (tool === "edit") {
     const n = pageOfCur()?.n, T = texts.get(n), F = forms.get(n), any = Array.isArray(T) && T.some(l => l.ok), fill = Array.isArray(F) && F.length;
+    const u = n === undefined ? 0 : unlinked(n).count; if (u) { const b = btn("Link " + plural(u, "address"), () => linkAll(n)); b.classList.add("offer"); kids.push(b); }
     kids.push(hint(!Array.isArray(T) ? "" : any ? (fill ? "Tap a field to fill it in, or any text to change it." : "Tap any text to change it.") : fill ? "Tap a field to fill it in." : "There's no text to change on this page. If it's a scan, use Erase and Add text."));
   } else if (tool === "text") kids.push(hint("Tap where the text should go."));
   else if (tool === "hl") kids.push(dots(MARKER, k => k === cfg.marker, k => { cfg.marker = k; bar(); }), hint("Drag across the words. Scroll with two fingers."));

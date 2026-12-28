@@ -40,6 +40,7 @@ header button{padding:0;flex:none}header .main{padding:0 20px;margin-left:6px}
 #bar textarea{flex:1 1 260px;resize:none;border:2px solid var(--blue);border-radius:8px;background:var(--bg);padding:7px 10px;font-size:16px;line-height:1.35;max-height:96px;field-sizing:content}
 #bar select{height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px;font-size:16px}
 #bar .links{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}#bar .links .on{font-size:14px;font-weight:500;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bar .links .one{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:500;flex:1 1 200px;max-width:320px}#bar .links select{flex:1;min-width:0}#bar #goes{flex:3 1 200px;min-width:0;height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px}#bar .links a{min-height:40px;display:inline-flex;align-items:center;padding:0 10px;color:var(--blue)}#bar .links a[hidden]{display:none}
+#bar .offer{background:var(--fill);color:var(--blue);flex:none}
 #bar .hint{color:var(--soft);flex:1 1 200px}#bar .warn{flex:1 0 100%;font-size:14px;color:var(--soft)}
 #bar button[aria-pressed=true]{background:var(--fill);box-shadow:inset 0 0 0 2px var(--blue)}
 .dots{display:flex;gap:2px}.dots button{padding:0!important;display:grid;place-items:center}.dots i{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--soft);display:block}

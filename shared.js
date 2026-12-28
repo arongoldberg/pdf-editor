@@ -76,3 +76,22 @@ export function linkShift(links, was, is) {
   }
   return out;
 }
+// Email and web addresses written out in a line: [{s, e, to}] in letters. Strict about bare names, since resumes are full of
+// things that only look like one: Node.js, ASP.NET, README.md, 3.9/4.0, Amazon.com as an employer.
+const ENDINGS = new Set("com org net edu gov mil int io dev app me co ai info biz name pro tech online site page blog design xyz us uk ca au de fr nl eu il nz ie ch at be se no dk fi es it pt pl cz gr br mx ar jp kr cn hk sg in za tv gg fm so to ly gl sh link cloud website studio space art works codes software engineer digital agency team world live store shop today network systems solutions academy social community".split(" "));
+const WORDY = new Set("at be no it in so to sh".split(" ")), NAMES = new Set(["asp.net", "ado.net", "vb.net", "ml.net", "paint.net", "socket.io"]);
+export function findAddresses(line) {
+  const out = [], at = i => [...line.slice(0, i)].length, add = (i, t, to) => out.push({ s: at(i), e: at(i + t.length), to });
+  for (const m of line.matchAll(/[^\s|·•,;<>"“”]+/g)) {
+    let t = m[0], i = m.index; const lead = /^[([{'‘]+/.exec(t); if (lead) { t = t.slice(lead[0].length); i += lead[0].length; }
+    const tag = /^[A-Za-z][A-Za-z ]*:(?=[\w.+-]+@|(?:https?:\/\/|www\.|[\w-]+\.)[\w-])/i.exec(t); if (tag && !/^(https?|mailto):/i.test(t)) { t = t.slice(tag[0].length); i += tag[0].length; } // "Email:riley@…"
+    const whole = t; for (;;) { const u = t.replace(/[.:!?'’*]+$/, "").replace(/[)\]}]$/, c => (t.split(c).length > t.split({ ")": "(", "]": "[", "}": "{" }[c]).length ? "" : c)); if (u === t) break; t = u; }
+    if (/^mailto:/i.test(t)) { if (EMAIL.test(t.slice(7))) add(i, t, "mailto:" + t.slice(7)); continue; }
+    if (t.includes("@") && !/^https?:/i.test(t)) { if (/^[\w.+'%-]+@([\w-]+\.)+[a-z]{2,}$/i.test(t)) add(i, t, "mailto:" + t); continue; }
+    const p = /^(https?:\/\/)?((?:[\w-]+\.)+([a-z]{2,}))(:\d+)?([/?#]\S*)?$/i.exec(t); if (!p) continue;
+    const [, scheme, host, end, , path] = p, sure = scheme || /^www\./i.test(host);
+    if (!sure && (!ENDINGS.has(end.toLowerCase()) || NAMES.has(host.toLowerCase()) || (!path && (/[A-Z]/.test(host) || WORDY.has(end))) || /^[\d.]+$/.test(host.slice(0, -end.length)))) continue;
+    out.push({ s: at(i), e: at(i + t.length), to: linkTarget(t), ...((path || scheme) && i + whole.length === line.trimEnd().length && { last: /[-_=&?%]$/.test(whole) ? "cut" : "end" }) }); // it may run on to the next line
+  }
+  return out.filter(a => a.to);
+}

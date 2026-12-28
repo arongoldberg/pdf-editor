@@ -1,5 +1,5 @@
 // Links: found under the right words, kept through every kind of change, and gone when they should be.
-import * as E from "../engine.js"; import fs from "fs"; import { linkShift, linkMirror, linkFollow, linkTarget } from "../shared.js"; import { execFileSync } from "child_process";
+import * as E from "../engine.js"; import fs from "fs"; import { linkShift, linkMirror, linkFollow, linkTarget, findAddresses } from "../shared.js"; import { execFileSync } from "child_process";
 import { fonts } from "./fonts.mjs"; E.setFonts(fonts());
 { const o = import.meta.dirname + "/out/links"; fs.cpSync(import.meta.dirname + "/files", o, { recursive: true }); process.chdir(o); }
 const rd = f => new Uint8Array(fs.readFileSync(f)); let bad = 0, ran = 0, shot = 0;
@@ -56,6 +56,11 @@ T("random changes: each link ends up on the words it should", () => {
     const A = [...want, ...rest].map(key).join("|").split("|").join("").split("").sort().join(""), B = have.map(key).join("").split("").filter(c => c !== "|").sort().join(""); if (A !== B) throw Error(f + " " + JSON.stringify(l.text) + " -> " + JSON.stringify(t) + "\n want " + JSON.stringify([...want, ...rest]) + "\n have " + JSON.stringify(have)); n++;
   }
   return n + " changes";
+});
+T("addresses written out in a line, and what only looks like one", () => {
+  const F = t => findAddresses(t).map(a => [...t].slice(a.s, a.e).join("") + " " + a.to);
+  eq(F("Email:riley@example.com | linkedin.com/in/r, (riley.dev). https://example.com/a_(b). www.Example.com"), ["riley@example.com mailto:riley@example.com", "linkedin.com/in/r https://linkedin.com/in/r", "riley.dev https://riley.dev", "https://example.com/a_(b) https://example.com/a_(b)", "www.Example.com https://www.Example.com"].map((x, i) => i === 4 ? "www.Example.com " + linkTarget("www.Example.com") : x));
+  for (const t of ["Node.js, ASP.NET, asp.net, Socket.io, socket.io, VB.NET", "GPA 3.9/4.0, v2.1.3, 10.0.0.1, README.md, setup.py, main.rs, build.sh", "Amazon.com, Seattle", "Reduced costs.In 2020 the job.it", "C#/.NET, and/or, TCP/IP, U.S. Ph.D. e.g.", "@riley riley@home (555) 010-0199"]) eq(F(t), []);
 });
 T("what counts as an address", () => eq(["a@b.co", "linkedin.com/in/x", "(555) 010-0199", "javascript:alert(1)", "hello", "https://x.y/ü", "file:///x"].map(linkTarget), ["mailto:a@b.co", "https://linkedin.com/in/x", "tel:5550100199", null, null, "https://x.y/%C3%BC", null]));
 console.log(`links: ${ran - bad}/${ran} pass`); process.exit(bad ? 1 : 0);

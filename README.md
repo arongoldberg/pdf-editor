@@ -5,6 +5,7 @@ An app for editing PDFs that runs entirely in your browser. It works offline, lo
 - Change lines of text already in a PDF, with a choice of font, size and color
 - See the font and size a line uses
 - See, change, add and remove the links behind words. A linked email or web address that spells itself out changes together with its text
+- Link every email and web address written out on a page in one tap. Links that are there already stay as they are
 - Add text, highlights, drawings, pictures, signatures and initials, typed or drawn
 - Fill in form fields
 - Erase for good: what's under the box is removed from the file, not only covered. A link on it goes too
