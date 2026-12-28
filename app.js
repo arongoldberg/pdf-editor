@@ -407,8 +407,9 @@ function linkRow(name, to, set, take, pickOne) { // one link: what it's on, wher
 }
 function lineLinks() {
   const { n } = line, L = live(); if (!L.length) return []; line.pick = clamp(line.pick || 0, 0, L.length - 1); const q = L[line.pick], text = entry()?.text ?? line.l.text, name = q => { const w = wordsAt(text, q).trim(); return w.length > 34 ? w.slice(0, 32) + "…" : w; };
-  const s = L.length > 1 && el("select", { id: "which", onchange: () => { line.pick = +s.value; bar(); } }, ...L.map((q, i) => el("option", { value: i, textContent: "Link on “" + name(q) + "”", selected: i === line.pick }))); if (s) s.setAttribute("aria-label", "Which link");
-  return [linkRow(name(q), goal(n, q), to => { begin(); retarget(n, q, to); const m = linkMirror(wordsAt(entry()?.text ?? line.l.text, q), to); if (m) { q.m = m; q.first = to; } else { delete q.m; delete q.first; } if (q.k === undefined) setLine({}); else { buttons(); marks(xOf(n)); } }, () => { begin(); if (q.k === undefined) { line.held = line.held.filter(o => o !== q); setLine({}); } else retarget(n, q, ""); line.pick = 0; settle(); begin(); marks(xOf(n)); bar(); }, s)];
+  const s = L.length > 1 && el("select", { id: "which", onchange: () => { line.pick = +s.value; bar(); } }, ...L.map((q, i) => el("option", { value: i, textContent: name(q), selected: i === line.pick }))); if (s) s.setAttribute("aria-label", "Which link");
+  const pickOne = s && el("label", { className: "one" }, "Link on", s);
+  return [linkRow(name(q), goal(n, q), to => { begin(); retarget(n, q, to); const m = linkMirror(wordsAt(entry()?.text ?? line.l.text, q), to); if (m) { q.m = m; q.first = to; } else { delete q.m; delete q.first; } if (q.k === undefined) setLine({}); else { buttons(); marks(xOf(n)); } }, () => { begin(); if (q.k === undefined) { line.held = line.held.filter(o => o !== q); setLine({}); } else retarget(n, q, ""); line.pick = 0; settle(); begin(); marks(xOf(n)); bar(); }, pickOne)];
 }
 function addLink() { // on the selected words, or on the whole line
   const t = $("typed"), v = t.value, L = live(); let s = [...v.slice(0, t.selectionStart)].length, e = [...v.slice(0, t.selectionEnd)].length; const A = [...v];
@@ -475,9 +476,9 @@ function bar(soft) { // soft: leave the box alone while someone is typing in it
   if (line) {
     const l = line.l, e = entry(), t = area(e ? e.text : plain(l), "Text on this line", typeLine), own = { font: e?.font || l.near.id, bold: e?.font ? !!e.bold : l.near.bold, italic: e?.font ? !!e.italic : l.near.italic };
     t.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); drop(); } };
-    kids.push(t, btn("Done", drop), el("span", { className: "facts", textContent: fontLine(l) }), ...lineLinks(), opts(btn("Put back", putBack), btn("Delete this line", () => { typeLine(""); drop(); }, { icon: "bin" }),
+    kids.push(t, btn("Done", drop), el("span", { className: "facts", textContent: fontLine(l) }), ...lineLinks(), opts(btn("Put back", putBack), btn("Delete this line", () => { typeLine(""); drop(); }, { icon: "bin" }), btn("Add link", addLink),
       faces(e?.font, "Keep its font", v => restyle(v ? { ...own, font: v } : { font: "" })), points(e?.size || l.size, v => restyle({ size: v === l.size ? 0 : v })),
-      btn("Bold", () => restyle({ ...own, bold: !own.bold }), { on: own.bold }), btn("Italic", () => restyle({ ...own, italic: !own.italic }), { on: own.italic, off: !FACES[own.font].slant }), dots(INK, (k, c) => !!e?.color && same(c, e.color), (k, c) => restyle({ color: c })), btn("Add link", addLink)), el("span", { className: "warn", id: "lineNote" }));
+      btn("Bold", () => restyle({ ...own, bold: !own.bold }), { on: own.bold }), btn("Italic", () => restyle({ ...own, italic: !own.italic }), { on: own.italic, off: !FACES[own.font].slant }), dots(INK, (k, c) => !!e?.color && same(c, e.color), (k, c) => restyle({ color: c }))), el("span", { className: "warn", id: "lineNote" }));
   } else if (o?.t === "text") {
     kids.push(area(o.text, "Type your text", v => up(o => o.text = v)), btn("Done", drop), opts(faces(o.font, "", v => { if (!FACES[v].script) cfg.font = v; now(o => o.font = v); }), points(Math.round(o.s * 10) / 10, v => now(o => { o.s = v; if (!FACES[o.font].script) cfg.size = v; })),
       dots(INK, (k, c) => same(c, o.color), (k, c) => { cfg.ink = k; now(o => o.color = c); }), btn("Bold", () => now(o => cfg.bold = o.bold = !o.bold), { on: !!o.bold, off: FACES[o.font].script }), btn("Italic", () => now(o => cfg.italic = o.italic = !o.italic), { on: !!o.italic, off: !FACES[o.font].slant }), btn("Duplicate", copy, { icon: "copy" }), btn("Delete", remove, { icon: "bin" }), ...linkAdd(o)), ...objLink(o));
