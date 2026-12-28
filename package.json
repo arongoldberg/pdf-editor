@@ -1,8 +1,8 @@
 {
-  "name": "pdf-editor", "version": "1.1.0", "private": true, "type": "module", "license": "AGPL-3.0-or-later",
+  "name": "pdf-editor", "version": "1.2.0", "private": true, "type": "module", "license": "AGPL-3.0-or-later",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node test/engine.test.mjs && node test/fuzz.mjs && node test/ui.test.mjs"
+    "test": "node test/engine.test.mjs && node test/links.test.mjs && node test/fuzz.mjs && node test/ui.test.mjs"
   },
   "devDependencies": { "esbuild": "0.28.2", "jsdom": "31.3.0", "@napi-rs/canvas": "1.2.1", "fake-indexeddb": "6.2.9" }
 }

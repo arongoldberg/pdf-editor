@@ -1,5 +1,5 @@
 // The page: shows pages, collects edits as plain data (S), and asks the engine to draw and save.
-import { inkOps, fontName } from "./shared.js";
+import { inkOps, fontName, linkTarget, linkMirror, linkFollow, linkShift } from "./shared.js";
 import * as files from "./files.js";
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -46,9 +46,9 @@ async function boot() {
 let S = null;                 // {name,pages,edits,objs,fields}: everything the person changed
 let info = {}, dims = [], assets = new Map(), urls = new Map();
 let undo = [], redo = [], before = null, savedAt = "";
-let tool = "edit", sel = null, line = null, cur = null, z = 1;
+let tool = "edit", sel = null, line = null, ref = null, cur = null, z = 1; // ref: a link chosen by itself, {n, k}
 const cfg = { ink: "Black", size: 14, font: "arimo", bold: false, italic: false, pen: 2, marker: "Yellow", mark: "check", hide: "White" };
-const texts = new Map(), forms = new Map(), notes = new Map();
+const texts = new Map(), forms = new Map(), notes = new Map(), linked = new Map(); // by page number
 const snap = () => JSON.stringify(S);
 const begin = () => { before ??= snap(); };
 const settle = () => { if (before !== null) { if (before !== snap()) { undo.push(before); if (undo.length > 150) undo.shift(); redo = []; keep(); } before = null; } buttons(); };
@@ -59,7 +59,7 @@ const list = n => S.objs[n] ||= [];
 const findObj = () => sel && S.objs[sel.n]?.find(o => o.id === sel.id);
 function step(from, to) {
   settle(); if (!from.length) return; to.push(snap()); const name = S.name; S = { ...JSON.parse(from.pop()), name };
-  sel = line = null; layout(); redrawAll(); bar(); buttons(); keep();
+  sel = line = ref = null; layout(); redrawAll(); bar(); buttons(); keep();
 }
 
 /* ---------- opening ---------- */
@@ -98,10 +98,10 @@ async function openBytes(bytes, name) {
 }
 async function start(r, name, state) {
   info = r; dims = []; for (const p of r.pages) dims[p.n] = p;
-  S = state || { name: name.replace(/\.pdf$/i, "") + ".pdf", pages: r.pages.map(p => ({ id: uid(), n: p.n, rot: 0 })), edits: {}, objs: {}, fields: {} };
-  undo = []; redo = []; before = null; sel = line = null; tool = "edit"; savedAt = snap(); baseKept = false;
+  S = state || { name: name.replace(/\.pdf$/i, "") + ".pdf", pages: r.pages.map(p => ({ id: uid(), n: p.n, rot: 0 })), edits: {}, objs: {}, fields: {}, links: {} };
+  S.links ||= {}; undo = []; redo = []; before = null; sel = line = ref = null; tool = "edit"; savedAt = snap(); baseKept = false;
   if (!state) { assets.clear(); for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); }
-  texts.clear(); forms.clear(); notes.clear(); els.forEach(e => e.el.remove()); els.clear();
+  texts.clear(); forms.clear(); notes.clear(); linked.clear(); els.forEach(e => e.el.remove()); els.clear();
   $("start").hidden = true; $("app").hidden = false; $("app").classList.toggle("noside", phone() || S.pages.length < 2);
   $("name").value = S.name; $("app").classList.toggle("locked", !!info.locked); cur = S.pages[0].id;
   fit(); layout(); tools(); bar(); buttons(); $("view").scrollTo(0, 0); keep(true);
@@ -187,7 +187,7 @@ async function next() {
   if (!x.near || !els.has(x.id) || !S) return;
   const d = dims[x.n], dpr = Math.min(devicePixelRatio || 1, 3), scale = Math.min(z * dpr, Math.sqrt(9e6 / (d.w * d.h))), ed = editsOf(x.n), key = scale.toFixed(3) + JSON.stringify(ed);
   if (x.key === key) return;
-  try { const r = await eng("render", { p: x.n, edits: ed, scale }); put(x.canvas, r); x.key = key; if (r.notes) { notes.set(x.n, r.notes); if (line?.n === x.n) barNote(); } line && line.n === x.n && (line.bad = ""); }
+  try { const r = await eng("render", { p: x.n, edits: ed, scale }); put(x.canvas, r); x.key = key; if (r.notes) { notes.set(x.n, r.notes); marks(x); if (line?.n === x.n) barNote(); } line && line.n === x.n && (line.bad = ""); }
   catch (e) {
     if (e.code === "letters" && line?.n === x.n && line.i === e.line) { line.bad = e.message; barNote(); }
     else if (e.code === "letters") { S.edits[x.n] = (S.edits[x.n] || []).filter(q => q.i !== e.line); toast(e.message, 8000); wake(x); keep(); } else console.warn("PDF editor: page " + x.n + ": " + e.message);
@@ -221,13 +221,26 @@ function decorate(x) {
   if (L.contains(act) && act.classList.contains("fd")) { objects(x); return; }
   if (!texts.has(n)) texts.set(n, eng("text", { p: n }).then(t => { texts.set(n, t); decorate(x); if (n === pageOfCur()?.n) bar(true); return t; }).catch(() => texts.set(n, [])));
   if (!forms.has(n)) forms.set(n, eng("fields", { p: n }).then(f => { forms.set(n, f); decorate(x); if (f.length) redraw(n); return f; }).catch(() => forms.set(n, [])));
+  if (!linked.has(n)) linked.set(n, eng("links", { p: n }).then(k => { linked.set(n, k); if (k.length) { decorate(x); if (line?.n === n && !line.held) { line.held = held(); bar(true); } } return k; }).catch(() => linked.set(n, [])));
   L.replaceChildren();
   if (Array.isArray(texts.get(n)) && !info.locked) for (const l of texts.get(n)) if (l.ok) {
     const e = (S.edits[n] || []).find(e => e.i === l.i), [x0, y0, x1, y1] = l.bbox, b = el("button", { className: "ln" + (e ? " done" : "") + (line?.n === n && line.i === l.i ? " on" : ""), style: `left:${x0 - 1}px;top:${y0}px;width:${x1 - x0 + 2}px;height:${y1 - y0}px` });
-    b.setAttribute("aria-label", "Change text: " + (e ? e.text : l.text)); b.title = fontLine(l).replace(/^Font: /, ""); b.onclick = ev => { ev.stopPropagation(); editLine(n, l); }; L.append(b);
+    b.setAttribute("aria-label", "Change text: " + (e ? e.text : l.text)); b.title = [fontLine(l).replace(/^Font: /, ""), ...heldBy(n, l).filter(q => q.e > q.s && goal(n, q)).map(q => "Link: " + shown(goal(n, q)))].join("\n"); b.onclick = ev => { ev.stopPropagation(); editLine(n, l, ev.clientX || ev.clientY ? where(x, ev) : null); }; L.append(b);
   }
+  marks(x);
   if (Array.isArray(forms.get(n))) for (const f of forms.get(n)) field(L, n, f);
   objects(x);
+}
+// A line under everything that is linked, and a button on links that have no words of their own to tap, such as an icon.
+function marks(x) {
+  for (const e of x.layer.querySelectorAll(".mk,.lk")) e.remove(); const n = x.n, L = linked.get(n); if (info.locked || !S) return;
+  const under = b => x.layer.append(el("div", { className: "mk", style: `left:${b[0]}px;top:${b[3] - 1}px;width:${b[2] - b[0]}px` })), moved = editsOf(n).length && notes.get(n)?.links || [];
+  for (const q of moved) if (q.k === undefined) q.boxes.forEach(under);
+  if (Array.isArray(L)) for (const q of L) if (S.links[n]?.[q.k] !== "") {
+    if (q.at.length) { (moved.find(m => m.k === q.k) || q).boxes.forEach(under); continue; }
+    const b = q.boxes[0], name = "Link: " + shown(goal(n, q)), e = el("button", { className: "lk" + (ref?.n === n && ref.k === q.k ? " on" : ""), title: name, style: `left:${b[0]}px;top:${b[1]}px;width:${b[2] - b[0]}px;height:${b[3] - b[1]}px` });
+    e.setAttribute("aria-label", name); e.onclick = ev => { ev.stopPropagation(); drop(); begin(); ref = { n, k: q.k }; marks(x); bar(); }; x.layer.append(e);
+  }
 }
 function objects(x) {
   for (const e of x.sheet.querySelectorAll(".ob")) e.remove();
@@ -254,7 +267,7 @@ function field(L, n, f) {
   }
   e.className = "fd"; e.dataset.k = f.k; e.autocomplete = "off"; e.disabled = f.ro || (info.locked && !info.canFill); e.setAttribute("aria-label", f.label || f.name);
   e.style.cssText += `;left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${h}px`;
-  e.onfocus = () => { if (sel || line) { sel = line = null; settle(); refreshSel(); bar(); } }; e.onblur = settle; L.append(e);
+  e.onfocus = () => { if (sel || line || ref) { sel = line = ref = null; settle(); refreshSel(); bar(); } }; e.onblur = settle; L.append(e);
 }
 
 /* ---------- pointer work on a page ---------- */
@@ -349,32 +362,78 @@ function setCur(id) { if (id === cur) return; cur = id; for (const t of $("thumb
 const show = id => els.get(id)?.el.scrollIntoView({ block: "start" });
 
 /* ---------- choosing and changing things ---------- */
-function refreshSel() { for (const x of els.values()) if (x.near) { objects(x); for (const b of x.layer.querySelectorAll(".ln.on")) b.classList.remove("on"); } }
-function closeText() { // an empty text box is never kept
+function refreshSel() { for (const x of els.values()) if (x.near) { objects(x); marks(x); for (const b of x.layer.querySelectorAll(".ln.on")) b.classList.remove("on"); } }
+function closeText() { // an empty text box is never kept, nor a link that goes nowhere
+  if (line?.held?.some(q => q.k === undefined && !q.to)) { line.held = line.held.filter(q => q.k !== undefined || q.to); setLine({}); }
+  if (sel && findObj()?.link === "") delete findObj().link;
   const o = findObj(); if (o?.t === "text" && !o.text.trim()) { S.objs[sel.n] = S.objs[sel.n].filter(q => q !== o); thumbSoon(sel.n); }
   if (line?.bad) { const L = S.edits[line.n] || []; S.edits[line.n] = L.filter(e => e.i !== line.i); if (line.good) S.edits[line.n].push(line.good); redraw(line.n); }
-  for (const k in S.edits) if (!S.edits[k].length) delete S.edits[k]; for (const k in S.objs) if (!S.objs[k].length) delete S.objs[k];
+  for (const k in S.edits) if (!S.edits[k].length) delete S.edits[k]; for (const k in S.objs) if (!S.objs[k].length) delete S.objs[k]; for (const k in S.links) if (!Object.keys(S.links[k]).length) delete S.links[k];
 }
-function drop() { if (!sel && !line) return; closeText(); sel = line = null; settle(); refreshSel(); redrawAll(); bar(); }
-function pick(n, o) { if (sel?.id === o.id) return; closeText(); settle(); line = null; sel = { n, id: o.id }; refreshSel(); bar(); }
+function drop() { if (!sel && !line && !ref) return; closeText(); sel = line = ref = null; settle(); refreshSel(); redrawAll(); bar(); }
+function pick(n, o) { if (sel?.id === o.id) return; closeText(); settle(); line = ref = null; sel = { n, id: o.id }; refreshSel(); bar(); }
 function addObj(n, o, typing) { drop(); begin(); const q = { id: uid(), ...o }; list(n).push(q); sel = { n, id: q.id }; setTool("edit", true); paintObjs(n); bar(); if (typing) { $("bar").querySelector("textarea")?.focus(); setTimeout(() => xOf(n)?.layer.querySelector(".sel")?.scrollIntoView({ block: "nearest", inline: "nearest" }), 350); } else settle(); }
-function editLine(n, l) {
-  drop(); begin(); const e = (S.edits[n] || []).find(e => e.i === l.i); line = { n, i: l.i, l, good: e && { ...e }, bad: "" }; refreshSel(); decorate(xOf(n)); bar();
+function editLine(n, l, at) { // at: the point tapped, to open on the link that was tapped
+  drop(); begin(); const e = (S.edits[n] || []).find(e => e.i === l.i); line = { n, i: l.i, l, good: e && { ...e }, bad: "", pick: 0 };
+  if (Array.isArray(linked.get(n))) line.held = held();
+  if (at && line.held) { const c = l.quads.findIndex(q => (q[2] + q[6]) / 2 > at[0]), i = live().findIndex(q => c >= q.s && c < q.e); if (i >= 0 && !e) line.pick = i; } refreshSel(); decorate(xOf(n)); bar();
   const t = $("bar").querySelector("textarea"); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
   const x = xOf(n), b = x.layer.querySelector(".ln.on"); setTimeout(() => b?.isConnected && b.scrollIntoView({ block: "nearest", inline: "nearest" }), 350);
 }
 let typeT;
 const entry = () => line && (S.edits[line.n] || []).find(e => e.i === line.i);
 const plain = l => l.text.replace(/\s+$/, "");
+/* links. S.links holds new targets for the PDF's own links ("" = removed); which letters of a changed line are linked sits with that line's edit */
+const wordsAt = (t, q) => [...t.replace(/[\r\n\t]+/g, " ")].slice(q.s, q.e).join("");
+const heldBy = (n, l) => (S.edits[n] || []).find(e => e.i === l.i)?.links || (Array.isArray(linked.get(n)) ? linked.get(n).flatMap(q => q.at.filter(a => a.i === l.i).map(a => ({ k: q.k, s: a.s, e: a.e }))).sort((a, b) => a.s - b.s) : []);
+const goal = (n, q) => q.k === undefined ? q.to || "" : S.links[n]?.[q.k] ?? linked.get(n)?.find?.(o => o.k === q.k)?.to ?? "";
+function held() { // the open line's links, each with how its text and its address go together
+  const e = entry(), L = heldBy(line.n, line.l), base = e?.links ? e.text : line.l.text, was = Object.fromEntries((Array.isArray(linked.get(line.n)) ? linked.get(line.n) : []).map(q => [q.k, q.to]));
+  const list = L.map(q => { const { m, first, open, ...r } = q, to = goal(line.n, q), mirror = linkMirror(wordsAt(base, q), to); return { ...r, ...(mirror && { m: mirror, first: to }) }; });
+  return !e?.links && e ? linkShift(list, line.l.text, e.text) : list;
+}
+const live = () => (line?.held || []).filter(q => q.e > q.s && (q.k === undefined || S.links[line.n]?.[q.k] !== ""));
+function shown(to) { const m = /^page:(\d+)$/.exec(to); if (!m) return to.replace(/^(mailto|tel):(?!.*\?)/i, "") || "something this app can't show"; const i = S.pages.findIndex(p => p.n === +m[1]); return i < 0 ? "a page that isn't here any more" : "Page " + (i + 1); }
+const target = v => { const m = /^\s*page\s*(\d+)\s*$/i.exec(v); return m ? (S.pages[m[1] - 1] ? "page:" + S.pages[m[1] - 1].n : null) : linkTarget(v); };
+const retarget = (n, q, to) => { if (q.k === undefined) q.to = to; else { const was = linked.get(n).find(o => o.k === q.k).to, L = S.links[n] ||= {}; if (to === was) delete L[q.k]; else L[q.k] = to; if (!Object.keys(L).length) delete S.links[n]; } };
+const clean = L => L.map(({ m, first, open, ...q }) => q);
+function linkRow(name, to, set, take, pickOne) { // one link: what it's on, where it goes, open it, take it off
+  const i = el("input", { id: "goes", type: "text", value: to && !/^page:/.test(to) || S.pages.some(p => "page:" + p.n === to) ? shown(to) : "", placeholder: "Web address, email, phone or page 2", autocomplete: "off", spellcheck: false, autocapitalize: "off" }), w = el("span", { className: "warn", id: "goesNote" });
+  const try_ = el("a", { target: "_blank", rel: "noopener", textContent: "Open", className: "wide" }), ready = t => { try_.hidden = !/^(https?|mailto|tel):/i.test(t); if (!try_.hidden) try_.href = t; }; ready(to);
+  i.setAttribute("aria-label", "Where the link goes"); i.oninput = () => { const t = target(i.value); if (t) { set(t); ready(t); } w.textContent = ""; };
+  i.onchange = () => { const t = target(i.value); w.textContent = t || (!i.value.trim() && !to) ? "" : i.value.trim() ? "That isn't an address this app can link to, so the link hasn't changed. Try a web address, an email, a phone number or “page 2”." : "The link hasn't changed. Use Remove link to take it off."; };
+  i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); i.blur(); } };
+  return el("span", { className: "links" }, pickOne || el("span", { className: "on", textContent: name ? "Link on “" + name + "”" : "Link" }), i, try_, btn("Remove link", take, { icon: "unlink" }), w);
+}
+function lineLinks() {
+  const { n } = line, L = live(); if (!L.length) return []; line.pick = clamp(line.pick || 0, 0, L.length - 1); const q = L[line.pick], text = entry()?.text ?? line.l.text, name = q => { const w = wordsAt(text, q).trim(); return w.length > 34 ? w.slice(0, 32) + "…" : w; };
+  const s = L.length > 1 && el("select", { id: "which", onchange: () => { line.pick = +s.value; bar(); } }, ...L.map((q, i) => el("option", { value: i, textContent: "Link on “" + name(q) + "”", selected: i === line.pick }))); if (s) s.setAttribute("aria-label", "Which link");
+  return [linkRow(name(q), goal(n, q), to => { begin(); retarget(n, q, to); const m = linkMirror(wordsAt(entry()?.text ?? line.l.text, q), to); if (m) { q.m = m; q.first = to; } else { delete q.m; delete q.first; } if (q.k === undefined) setLine({}); else { buttons(); marks(xOf(n)); } }, () => { begin(); if (q.k === undefined) { line.held = line.held.filter(o => o !== q); setLine({}); } else retarget(n, q, ""); line.pick = 0; settle(); begin(); marks(xOf(n)); bar(); }, s)];
+}
+function addLink() { // on the selected words, or on the whole line
+  const t = $("typed"), v = t.value, L = live(); let s = [...v.slice(0, t.selectionStart)].length, e = [...v.slice(0, t.selectionEnd)].length; const A = [...v];
+  if (s === e) { if (L.length) return toast("Select the words to link first."); s = 0; e = A.length; } while (s < e && !A[s].trim()) s++; while (e > s && !A[e - 1].trim()) e--; if (s >= e) return;
+  const over = L.filter(q => q.s < e && q.e > s); begin(); for (const q of over) if (q.k !== undefined) retarget(line.n, q, ""); const words = A.slice(s, e).join(""), found = target(words), to = found && (!/^tel:/.test(found) || found.length > 13) ? found : "", m = to && linkMirror(words, to), q = { s, e, to, ...(m && { m, first: to }) };
+  line.held = [...(line.held || []).filter(q => !over.includes(q)), q].sort((a, b) => a.s - b.s); line.pick = live().indexOf(q); setLine({}); bar(); if (!to) $("goes").focus();
+}
 function setLine(patch) { // new words, font, size or colour for the line being edited; undefined takes a setting off
-  begin(); const { n, i, l } = line, E = S.edits[n] ||= [], k = E.findIndex(e => e.i === i), e = { i, text: plain(l), ...E[k], ...patch };
+  begin(); const { n, i, l } = line, E = S.edits[n] ||= [], k = E.findIndex(e => e.i === i), was = E[k]?.text ?? l.text, e = { i, text: plain(l), ...E[k], ...patch };
+  if (line.held) {
+    if ("text" in patch && patch.text !== was) {
+      line.held = linkShift(line.held, was, patch.text);
+      for (const q of line.held) if (q.m && q.e > q.s && (q.k === undefined || S.links[n]?.[q.k] !== "")) { const to = linkFollow(q.m, wordsAt(patch.text, q)) ?? q.first; if (to !== goal(n, q)) retarget(n, q, to); } // jane@old.com becomes jane@new.com in the text and in the link
+    }
+    if (line.held.length || e.links) e.links = clean(line.held);
+  }
   for (const p of ["font", "size", "bold", "italic", "color"]) if (!e[p]) delete e[p];
   if (!e.font) { delete e.bold; delete e.italic; }
-  const nothing = (e.text === plain(l) || e.text === l.text) && !e.font && !e.size && !e.color;
+  const base = (linked.get(n)?.flatMap?.(q => q.at.filter(a => a.i === i).map(a => ({ k: q.k, s: a.s, e: a.e }))) || []).sort((a, b) => a.s - b.s), sameLinks = !e.links || JSON.stringify(e.links.map(q => [q.k ?? q.to, q.s, q.e])) === JSON.stringify(base.map(q => [q.k, q.s, q.e]));
+  const nothing = (e.text === plain(l) || e.text === l.text) && !e.font && !e.size && !e.color && sameLinks;
   if (nothing) { if (k >= 0) E.splice(k, 1); } else if (k >= 0) E[k] = e; else E.push(e);
   line.bad = ""; clearTimeout(typeT); typeT = setTimeout(() => redraw(n), 180); buttons();
 }
-const typeLine = text => setLine({ text });
+const typeLine = text => { setLine({ text }); relinkBar(); };
+const relinkBar = () => { $("bar").querySelector(".links")?.remove(); const at = $("bar").querySelector(".opts"); if (at) at.before(...lineLinks()); };
 const restyle = patch => { setLine(patch); bar(); };
 const words = f => { const m = fontName(f.name); return m ? m.family + (m.style ? " " + m.style : "") + ", " + f.size + " pt" : null; };
 function fontLine(l) { // what the PDF itself says about the line's font
@@ -406,25 +465,30 @@ const faces = (on, first, fn) => { const s = el("select", { id: "face", onchange
 const area = (v, ph, fn) => { const t = el("textarea", { id: "typed", value: v, rows: Math.min(4, v.split("\n").length), placeholder: ph, oninput: () => { fn(t.value); t.rows = clamp(t.value.split("\n").length, 1, 4); } }); t.setAttribute("aria-label", ph); return t; };
 const remove = () => { const n = sel.n, o = findObj(); begin(); S.objs[n] = S.objs[n].filter(q => q !== o); sel = null; closeText(); settle(); paintObjs(n); bar(); };
 const copy = () => { const o = findObj(); addObj(sel.n, { ...structuredClone(o), x: (o.x ?? 0) + 14, y: (o.y ?? 0) + 14 }); };
-function barNote() { const w = $("bar").querySelector(".warn"); if (!w || !line) return; const x = notes.get(line.n); w.textContent = line.bad || (!(S.edits[line.n] || []).some(e => e.i === line.i) ? "" : [x?.fallback && `The PDF's own font doesn't include every letter you typed, so ${FACES[line.l.near.id].label} fills in.`, x?.squeezed && "The line was narrowed to fit the page."].filter(Boolean).join(" ")); }
+const putBack = () => { const { n, l, i } = line; begin(); S.edits[n] = (S.edits[n] || []).filter(e => e.i !== i); if (S.links[n]) for (const q of linked.get(n) || []) if (q.at.some(a => a.i === i)) delete S.links[n][q.k]; line.bad = ""; drop(); redraw(n); };
+function barNote() { const w = $("lineNote"); if (!w || !line) return; const x = notes.get(line.n); w.textContent = line.bad || (!(S.edits[line.n] || []).some(e => e.i === line.i) ? "" : [x?.fallback && `The PDF's own font doesn't include every letter you typed, so ${FACES[line.l.near.id].label} fills in.`, x?.squeezed && "The line was narrowed to fit the page."].filter(Boolean).join(" ")); }
+const linkAdd = o => o.link === undefined ? [btn("Add link", () => { const t = o.t === "text" ? target(o.text) : null; now(o => o.link = t || ""); bar(); if (!t) $("goes").focus(); })] : [];
+const objLink = o => o.link === undefined ? [] : [linkRow("", o.link, to => up(o => o.link = to), () => { up(o => { delete o.link; }); settle(); bar(); })];
 function bar(soft) { // soft: leave the box alone while someone is typing in it
-  const B = $("bar"); if (!S || (soft && B.contains(document.activeElement) && document.activeElement.id === "typed")) return;
+  const B = $("bar"); if (!S || (soft && B.contains(document.activeElement) && /^(typed|goes)$/.test(document.activeElement.id))) return;
   const o = findObj(), kids = [];
   if (line) {
     const l = line.l, e = entry(), t = area(e ? e.text : plain(l), "Text on this line", typeLine), own = { font: e?.font || l.near.id, bold: e?.font ? !!e.bold : l.near.bold, italic: e?.font ? !!e.italic : l.near.italic };
     t.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); drop(); } };
-    kids.push(t, btn("Done", drop), el("span", { className: "facts", textContent: fontLine(l) }), opts(btn("Put back", () => { setLine({ text: plain(l), font: "", size: 0, color: null }); drop(); }), btn("Delete this line", () => { typeLine(""); drop(); }, { icon: "bin" }),
+    kids.push(t, btn("Done", drop), el("span", { className: "facts", textContent: fontLine(l) }), ...lineLinks(), opts(btn("Put back", putBack), btn("Delete this line", () => { typeLine(""); drop(); }, { icon: "bin" }),
       faces(e?.font, "Keep its font", v => restyle(v ? { ...own, font: v } : { font: "" })), points(e?.size || l.size, v => restyle({ size: v === l.size ? 0 : v })),
-      btn("Bold", () => restyle({ ...own, bold: !own.bold }), { on: own.bold }), btn("Italic", () => restyle({ ...own, italic: !own.italic }), { on: own.italic, off: !FACES[own.font].slant }), dots(INK, (k, c) => !!e?.color && same(c, e.color), (k, c) => restyle({ color: c }))), el("span", { className: "warn" }));
+      btn("Bold", () => restyle({ ...own, bold: !own.bold }), { on: own.bold }), btn("Italic", () => restyle({ ...own, italic: !own.italic }), { on: own.italic, off: !FACES[own.font].slant }), dots(INK, (k, c) => !!e?.color && same(c, e.color), (k, c) => restyle({ color: c })), btn("Add link", addLink)), el("span", { className: "warn", id: "lineNote" }));
   } else if (o?.t === "text") {
     kids.push(area(o.text, "Type your text", v => up(o => o.text = v)), btn("Done", drop), opts(faces(o.font, "", v => { if (!FACES[v].script) cfg.font = v; now(o => o.font = v); }), points(Math.round(o.s * 10) / 10, v => now(o => { o.s = v; if (!FACES[o.font].script) cfg.size = v; })),
-      dots(INK, (k, c) => same(c, o.color), (k, c) => { cfg.ink = k; now(o => o.color = c); }), btn("Bold", () => now(o => cfg.bold = o.bold = !o.bold), { on: !!o.bold, off: FACES[o.font].script }), btn("Italic", () => now(o => cfg.italic = o.italic = !o.italic), { on: !!o.italic, off: !FACES[o.font].slant }), btn("Duplicate", copy, { icon: "copy" }), btn("Delete", remove, { icon: "bin" })));
+      dots(INK, (k, c) => same(c, o.color), (k, c) => { cfg.ink = k; now(o => o.color = c); }), btn("Bold", () => now(o => cfg.bold = o.bold = !o.bold), { on: !!o.bold, off: FACES[o.font].script }), btn("Italic", () => now(o => cfg.italic = o.italic = !o.italic), { on: !!o.italic, off: !FACES[o.font].slant }), btn("Duplicate", copy, { icon: "copy" }), btn("Delete", remove, { icon: "bin" }), ...linkAdd(o)), ...objLink(o));
+  } else if (ref) {
+    const { n, k } = ref, q = linked.get(n).find(q => q.k === k); kids.push(linkRow("", goal(n, q), to => { begin(); retarget(n, q, to); buttons(); }, () => { retarget(n, q, ""); drop(); }), btn("Done", drop));
   } else if (o) {
     if (o.t === "ink") kids.push(dots(INK, (k, c) => same(c, o.color), (k, c) => now(o => o.color = c)));
     if (o.t === "hl") kids.push(dots(MARKER, (k, c) => same(c, o.color), (k, c) => now(o => o.color = c)));
     if (o.t === "erase") kids.push(btn("White", () => now(o => o.color = [1, 1, 1]), { on: o.color[0] === 1 }), btn("Black", () => now(o => o.color = [0, 0, 0]), { on: o.color[0] === 0 }));
     if (o.t === "ink" || o.t === "img") kids.push(btn("Smaller", () => now(o => o.s *= .87), { icon: "minus" }), btn("Bigger", () => now(o => o.s /= .87), { icon: "plus" }));
-    if (o.t !== "hl" && o.t !== "erase") kids.push(btn("Duplicate", copy, { icon: "copy" })); kids.push(btn("Delete", remove, { icon: "bin" }), btn("Done", drop));
+    if (o.t !== "hl" && o.t !== "erase") kids.push(btn("Duplicate", copy, { icon: "copy" })); kids.push(btn("Delete", remove, { icon: "bin" }), ...(o.t === "img" ? linkAdd(o) : []), btn("Done", drop), ...(o.t === "img" ? objLink(o) : []));
   } else if (info.locked) kids.push(hint(info.canFill ? "Tap a field to fill it in. The rest of this PDF is locked by its author." : "This PDF is locked by its author. You can only read it."));
   else if (tool === "edit") {
     const n = pageOfCur()?.n, T = texts.get(n), F = forms.get(n), any = Array.isArray(T) && T.some(l => l.ok), fill = Array.isArray(F) && F.length;
@@ -543,7 +607,7 @@ async function letterPics(n, pics) { // letters the built-in fonts lack (Hebrew,
 }
 async function build(pages, opt) {
   const pics = Object.fromEntries(assets); for (const p of pages) await letterPics(p.n, pics);
-  return (await eng("exportPdf", { state: { pages: pages.map(({ n, rot }) => ({ n, rot })), edits: Object.fromEntries(Object.keys(S.edits).map(n => [n, editsOf(n)])), objs: S.objs, fields: S.fields }, assets: pics, ...opt })).bytes;
+  return (await eng("exportPdf", { state: { pages: pages.map(({ n, rot }) => ({ n, rot })), edits: Object.fromEntries(Object.keys(S.edits).map(n => [n, editsOf(n)])), objs: S.objs, fields: S.fields, links: S.links }, assets: pics, ...opt })).bytes;
 }
 async function openSave() {
   if (!S) return; drop(); document.activeElement?.blur?.(); settle(); const hasForm = info.form;

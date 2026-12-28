@@ -2,7 +2,7 @@
 // Every edit is data: export(state) = original bytes + state -> new PDF. Nothing here changes the original.
 // Coordinates are MuPDF page space: points, origin top left, y down, before any rotation added in this app.
 import * as mu from "./mupdf/mupdf.js";
-import { inkOps } from "./shared.js";
+import { inkOps, linkShift } from "./shared.js";
 
 const RGB = mu.ColorSpace.DeviceRGB;
 let base = null;        // {bytes, pw, locked, doc}
@@ -88,11 +88,87 @@ function append(fn) {
 export function addPdf({ bytes, pw }) {
   const l = load(bytes, pw);
   if (l.locked) throw err("locked", "That PDF is locked against changes by its author.");
-  const src = l.doc.asPDF();
+  const src = l.doc.asPDF(), c = src.countPages(), links = [];
+  for (let i = 0; i < c; i++) links.push(readLinks(src, i));
   src.bake(true, true); // its form fields and notes become part of the page
-  try { return append(doc => { const map = doc.newGraftMap(); for (let i = 0, c = src.countPages(); i < c; i++) map.graftPage(-1, src, i); }); }
+  try {
+    return append(doc => {
+      const map = doc.newGraftMap(), from = doc.countPages(); for (let i = 0; i < c; i++) map.graftPage(-1, src, i);
+      links.forEach((L, i) => { // a joined page arrives without its links, so they are made again
+        const page = doc.loadPage(from + i), inv = mu.Matrix.invert(page.getTransform()); page.destroy();
+        putLinks(doc, from + i, L.filter(k => k.to).map(k => {
+          const o = newLink(doc); for (const key of ["Border", "C", "H", "BS", "F"]) { const v = k.obj.get(key); if (!v.isNull()) o.put(key, map.graftObject(v)); }
+          o.put("Rect", rectOf(doc, k.boxes, inv)); aim(doc, o, k.to.replace(/^page:(\d+)$/, (_, p) => "page:" + (from + +p))); return doc.addObject(o);
+        }));
+      });
+    });
+  }
   finally { src.destroy(); }
 }
+
+/* ---------- links ---------- */
+// PDF keeps a link as a box on the page, apart from the words under it. Here each link is tied to the letters it covers.
+const cover = bs => [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))];
+const flat = (m, b) => { const p = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]); return cover(p.map(([x, y]) => [x, y, x, y])); };
+const rectOf = (doc, boxes, inv) => { const a = doc.newArray(); for (const v of flat(inv, cover(boxes))) a.push(n(v)); return a; };
+const each = (a, fn) => { if (a.isArray()) for (let i = 0; i < a.length; i++) fn(a.get(i), i); };
+function readLinks(doc, p) { // [{k: place in the page's list, obj, boxes, to}]; to is "" where the target is something this app can't show
+  const page = doc.loadPage(p), T = page.getTransform(), out = [];
+  const known = page.getLinks().map(l => { const inside = !l.isExternal(); return { b: l.getBounds(), to: inside ? "page:" + doc.resolveLink(l) : l.getURI() }; });
+  each(page.getObject().get("Annots"), (obj, k) => {
+    if (!obj.isDictionary() || String(obj.get("Subtype")) !== "/Link" || !obj.get("Rect").isArray()) return;
+    const nums = a => { const v = []; each(a, x => v.push(x.isNumber() ? x.asNumber() : NaN)); return v; }, r = nums(obj.get("Rect")), q = nums(obj.get("QuadPoints")), A = obj.get("A"), uri = A.isDictionary() && String(A.get("S")) === "/URI" ? A.get("URI") : null;
+    if (r.length !== 4 || r.some(isNaN)) return;
+    const box = flat(T, r), boxes = q.length >= 8 && !(q.length % 8) && !q.some(isNaN) ? Array.from({ length: q.length / 8 }, (_, i) => q.slice(i * 8, i * 8 + 8)).map(v => flat(T, cover([0, 2, 4, 6].map(j => [v[j], v[j + 1], v[j], v[j + 1]])))) : [box];
+    let to = uri?.isString() ? uri.asString() : ""; if (!uri) { const m = known.find(l => l.b.every((v, i) => Math.abs(v - box[i]) < .05)); if (m && !/^page:(-|NaN|undefined)/.test(m.to)) to = m.to; }
+    out.push({ k, obj, boxes, to });
+  });
+  page.destroy(); return out;
+}
+const span = (l, i) => { const q = l.chars[i].quad, a = o => o[0] * l.dir[0] + o[1] * l.dir[1]; return [a(l.chars[i].o), Math.max(a([q[2], q[3]]), a([q[6], q[7]]))]; };
+// The letters of a line that a link covers, as {s, e}, or null.
+function stretch(l, boxes) {
+  let s = -1, e = -1; const on = c => { const x = (c.quad[0] + c.quad[2] + c.quad[4] + c.quad[6]) / 4, y = (c.quad[1] + c.quad[3] + c.quad[5] + c.quad[7]) / 4; return boxes.some(b => x > b[0] - .5 && x < b[2] + .5 && y > b[1] - .5 && y < b[3] + .5); };
+  l.chars.forEach((c, i) => { if (c.c.trim() && on(c)) { if (s < 0) s = i; e = i + 1; } });
+  return s < 0 ? null : { s, e };
+}
+// The box around letters s to e of a line. at: where each letter starts and ends now; k: how much its size changed; near: the link's own box, whose margins are kept.
+function boxFor(l, s, e, at, k = 1, near = null) {
+  const d = l.dir, side = [-d[1], d[0]], up = o => o[0] * side[0] + o[1] * side[1], base = up(l.chars.find(c => c.g)?.g.m.slice(4) || l.chars[0].o), qs = l.chars.flatMap(c => [0, 2, 4, 6].map(i => up([c.quad[i], c.quad[i + 1]])));
+  let lo = Math.min(...qs) - base, hi = Math.max(...qs) - base;
+  if (near) {
+    const c = [[near[0], near[1]], [near[2], near[1]], [near[0], near[3]], [near[2], near[3]]], v = c.map(up); lo = Math.max(Math.min(...v) - base, lo - 3); hi = Math.min(Math.max(...v) - base, hi + 3);
+  }
+  const from = Math.min(...at.slice(s, e).map(v => v[0])), to = Math.max(...at.slice(s, e).map(v => v[1])), pt = (a, u) => { const x = a * d[0] + (base + u) * side[0], y = a * d[1] + (base + u) * side[1]; return [x, y, x, y]; };
+  return cover([pt(from, lo * k), pt(to, lo * k), pt(from, hi * k), pt(to, hi * k)]);
+}
+const tidyTo = to => to.replace(/[^\x21-\x7e]/g, encodeURIComponent);
+const newLink = doc => { const o = doc.newDictionary(), b = doc.newArray(); for (let i = 0; i < 3; i++) b.push(0); o.put("Type", doc.newName("Annot")); o.put("Subtype", doc.newName("Link")); o.put("Border", b); o.put("F", 4); return o; };
+function aim(doc, o, to) { // point a link at a new target, leaving no trace of the old one
+  for (const k of ["A", "Dest", "PA", "AA", "Contents"]) o.delete(k);
+  const m = /^page:(\d+)$/.exec(to);
+  if (m) {
+    const pg = doc.findPage(+m[1]), box = pg.getInheritable("CropBox").isArray() ? pg.getInheritable("CropBox") : pg.getInheritable("MediaBox"), d = doc.newArray();
+    d.push(pg); d.push(doc.newName("XYZ")); d.push(box.get(0)); d.push(box.get(3)); d.push(doc.newNull()); o.put("Dest", d); return;
+  }
+  const a = doc.newDictionary(); a.put("Type", doc.newName("Action")); a.put("S", doc.newName("URI")); a.put("URI", doc.newString(tidyTo(to))); o.put("A", a);
+}
+const forget = o => { for (const k of ["A", "Dest", "PA", "AA", "Contents"]) o.delete(k); };
+function splitLinks(doc, p) { // takes a page's links out of its list while its words change: the engine would drop the ones it touches
+  const pg = doc.findPage(p), rest = doc.newArray(); let any = false;
+  each(pg.get("Annots"), o => { if (o.isDictionary() && String(o.get("Subtype")) === "/Link") any = true; else rest.push(o); });
+  if (any) pg.put("Annots", rest);
+}
+function putLinks(doc, p, objs) {
+  if (!objs.length) return; const pg = doc.findPage(p), all = doc.newArray(); each(pg.get("Annots"), o => all.push(o)); for (const o of objs) all.push(o); pg.put("Annots", all);
+}
+// Which links sit on which letters, for the screen.
+export function links({ p }) {
+  const doc = base.doc.asPDF(), L = readLinks(doc, p); if (!L.length) return [];
+  const page = doc.loadPage(p), { lines } = readLines(page); page.destroy();
+  return L.map(({ k, boxes, to }) => ({ k, to, boxes, at: lines.filter(editable).map(l => ({ i: l.i, ...stretch(l, boxes) })).filter(x => x.e) }));
+}
+
 export const addBlank = ({ w, h }) => append(doc => doc.insertPage(-1, doc.addPage([0, 0, w, h], 0, {}, "")));
 export const addImagePage = ({ bytes }) => append(doc => {
   const im = new mu.Image(bytes), iw = im.getWidth(), ih = im.getHeight(), land = iw > ih;
@@ -237,7 +313,7 @@ function planEdit(line, str, used, bounds) {
   while (z > 0 && tied(old.length - z)) z--;
   const mid = now.slice(a, now.length - z), dir = line.dir, along = o => o[0] * dir[0] + o[1] * dir[1];
   const start = i => along(old[i].o), end = i => { const q = old[i].quad; return Math.max(along([q[2], q[3]]), along([q[6], q[7]])); };
-  if (!mid.length && a + z === old.length) return null;
+  if (!mid.length && a + z === old.length) return { cut: [], out: [], at: now.map((_, i) => [start(i), end(i)]), same: true };
   const from = old.length - z, model = (from > a ? old.slice(a, from).find(c => c.g?.gid > 0) : null) || old.slice(0, a).reverse().find(c => c.g?.gid > 0) || old.find(c => c.g?.gid > 0);
   const font = model.font, M = model.g.m, unit = Math.hypot(M[0], M[1]);
   // letter spacing used by this line
@@ -293,7 +369,12 @@ function planEdit(line, str, used, bounds) {
     if (gid < 0 || !survives(f, [gid])) { f = lookalike(f); gid = f.encodeCharacter(c.c.codePointAt(0)); fallback = true; split = true; }
     if (gid > 0) out.push({ font: f, gid, u: c.c, m: place(c.g.m, start(i) + delta), color: c.color, split });
   }
-  return { cut: old.slice(head, stop).filter(c => c.g).map(c => c.quad), out, fallback, squeezed: k < 1 };
+  const warp = v => s0 + (v - s0) * k + slide, at = now.map((_, i) => {
+    if (i < a) return i >= head ? [start(i) + slide, end(i) + slide] : [start(i), end(i)];
+    if (i < a + mid.length) { const g = placed[i - a]; return [warp(g.at), warp(g.at + g.w)]; }
+    const q = i - now.length + old.length; return q < stop ? [warp(start(q) + delta), warp(end(q) + delta)] : [start(q), end(q)];
+  });
+  return { cut: old.slice(head, stop).filter(c => c.g).map(c => c.quad), out, at, fallback, squeezed: k < 1 };
 }
 // A line given a new font, size or colour: every letter is set again from the start of the line.
 const AMOUNT = /^[$€£(\s-]*\d[\d,]*\.\d\d\)?\s*$/;
@@ -306,27 +387,30 @@ function planStyled(line, e, used, bounds) {
   const first = old.find(c => c.c.trim()), k = e.size ? e.size / first.size : 1, pick = e.font ? face(e.font, e.bold, e.italic) : null;
   const model = old.slice(0, a).reverse().find(c => c.g?.gid > 0) || old.find(c => c.g?.gid > 0), out = [], blanks = [];
   for (let i = 0; i + 1 < old.length; i++) if (old[i].c === " " && old[i + 1].c !== " ") blanks.push((start(i + 1) - start(i)) / old[i].size);
-  const gap = Math.min(median(blanks) || .26, .6); let pen = start(0), fallback = false, split = false;
+  const at = [], gap = Math.min(median(blanks) || .26, .6); let pen = start(0), fallback = false, split = false;
   for (let j = 0; j < now.length; j++) {
     const c = now[j], s = j < a ? j : j >= now.length - z ? old.length - (now.length - j) : -1, src = s >= 0 ? old[s] : null, m = src?.g?.gid > 0 ? src : model, size = m.size * k, u = c.codePointAt(0);
-    if (!c.trim()) { pen += gap * size; continue; }
+    if (!c.trim()) { at[j] = [pen, pen + gap * size]; pen += gap * size; continue; }
     // a wide gap marks a new column: what follows it stays where it was if there is room
     if (src && s > 0 && !old[s - 1].c.trim()) { let q = s - 1; while (q >= 0 && !old[q].c.trim()) q--; if (q >= 0 && start(s) - end(q) > src.size * 1.2 && start(s) > pen) pen = start(s); }
     const put = (font, gid) => {
       const L = pick ? [dir[0] * size, dir[1] * size, dir[1] * size, -dir[0] * size] : m.g.m.slice(0, 4).map(v => v * k), off = pen - along(m.o);
+      at[j] = [pen, pen + adv(font, gid) * (pick ? size : Math.hypot(m.g.m[0], m.g.m[1]) * k)];
       out.push({ font, gid, u: c, m: [...L, m.o[0] + dir[0] * off, m.o[1] + dir[1] * off], color: e.color || m.color });
     };
     if (pick) { const g = pick.encodeCharacter(u); if (!(g > 0)) throw err("letters", `This font can't write “${c}”. Choose another font.`); put(pick, g); pen += adv(pick, g) * size; continue; }
-    if (src?.g?.gid < 0 && out.length && !split) { out.at(-1).u += c; continue; } // second half of a joined "fi"
+    if (src?.g?.gid < 0 && out.length && !split) { out.at(-1).u += c; at[j] = at[j - 1]; continue; } // second half of a joined "fi"
     let f = m.font, g = src ? src.g?.gid : ownGlyph(f, used, u); split = false;
     if (!(g > 0) || !survives(f, [g])) { f = lookalike(f); g = f.encodeCharacter(u); fallback = split = true; if (!(g > 0)) throw err("letters", `This line's font can't write “${c}”. Choose another font for the line.`); }
     put(f, g); let t = s; if (src && !split) while (tied(t + 1)) t++;
     pen += src && !split && t + 1 < old.length && old[t + 1].c.trim() ? (start(t + 1) - start(s)) * k : adv(f, g) * Math.hypot(m.g.m[0], m.g.m[1]) * k;
   }
   let squeezed = false; const s0 = start(0), limit = bounds[2] - 6, last = end(old.length - 1), amount = AMOUNT.test(e.text) && AMOUNT.test(old.map(c => c.c).join(""));
+  if (amount) { const d = last - pen; at.forEach((v, i) => at[i] = [v[0] + d, v[1] + d]); }
+  else if (dir[0] > .999 && pen > limit && last <= limit + 1) { const q = Math.max(.5, (limit - s0) / (pen - s0)); at.forEach((v, i) => at[i] = v.map(x => s0 + (x - s0) * q)); }
   if (amount) for (const g of out) { g.m[4] += dir[0] * (last - pen); g.m[5] += dir[1] * (last - pen); }
   else if (dir[0] > .999 && pen > limit && last <= limit + 1) { const q = Math.max(.5, (limit - s0) / (pen - s0)); squeezed = true; for (const g of out) { g.m[4] = s0 + (g.m[4] - s0) * q; g.m[0] *= q; g.m[1] *= q; } }
-  return { cut: old.filter(c => c.g).map(c => c.quad), out, fallback, squeezed };
+  return { cut: old.filter(c => c.g).map(c => c.quad), out, at, k, fallback, squeezed };
 }
 const rgb = c => (c.length === 1 ? [c[0], c[0], c[0]] : c.length === 4 ? [0, 1, 2].map(i => (1 - c[i]) * (1 - c[3])) : c).map(n).join(" ");
 const thin = q => { // a sliver through the middle of the letter, so neighbours on tight lines are left alone
@@ -343,12 +427,14 @@ function redact(page, quads, image, art) {
   a.applyRedaction(0, image, art, 0);
 }
 function edits(doc, p, list) {
-  const page = doc.loadPage(p), notes = { fallback: false, squeezed: false };
+  const L = readLinks(doc, p); splitLinks(doc, p);
+  const page = doc.loadPage(p), notes = { fallback: false, squeezed: false }, moved = new Map();
   const { lines, used } = readLines(page), bounds = page.getBounds(), plans = [];
   for (const e of list) {
     const l = lines[e.i]; if (!l || !editable(l)) continue;
     let pl; try { pl = e.text.trim() && (e.font || e.size || e.color) ? planStyled(l, e, used, bounds) : planEdit(l, e.text, used, bounds); } catch (x) { x.line = e.i; page.destroy(); throw x; }
-    if (!pl) continue;
+    moved.set(e.i, { l, at: pl.at, k: pl.k, links: e.links || linkShift(L.map(q => ({ k: q.k, ...stretch(l, q.boxes) })).filter(q => q.e), l.chars.map(c => c.c).join(""), e.text) });
+    if (pl.same) continue;
     plans.push(pl); notes.fallback ||= pl.fallback; notes.squeezed ||= pl.squeezed;
   }
   const cut = plans.flatMap(x => x.cut);
@@ -356,8 +442,31 @@ function edits(doc, p, list) {
   const pen = writer(doc, page);
   for (const g of plans.flatMap(x => x.out)) pen.glyph(g);
   pen.done(); page.destroy();
-  return notes;
+  return { notes, links: settleLinks(L, lines, moved) };
 }
+// Where every link of a page sits once its lines have changed. [{k, obj, boxes, was}] for the PDF's own links, then {to, boxes} for new ones.
+function settleLinks(L, lines, moved) {
+  const near = (v, w) => Math.abs(v - w) < .05, out = L.map(q => {
+    let same = true; const boxes = [], own = lines.filter(editable).map(l => ({ l, st: stretch(l, q.boxes) })).filter(x => x.st);
+    for (const { l, st } of own) {
+      const box = q.boxes.find(b => boxHit(b, l)) || null, m = moved.get(l.i), was = l.chars.map((_, i) => span(l, i));
+      if (!m) { boxes.push(q.boxes.length === own.length && box ? box : boxFor(l, st.s, st.e, was, 1, box)); continue; }
+      const now = m.links.filter(x => x.k === q.k && x.e > x.s);
+      if (now.length === 1 && !m.k && near(m.at[now[0].s][0], was[st.s][0]) && near(m.at[now[0].e - 1][1], was[st.e - 1][1])) { boxes.push(q.boxes.length === own.length && box ? box : boxFor(l, st.s, st.e, was, 1, box)); continue; }
+      same = false; for (const x of now) boxes.push(boxFor(l, x.s, x.e, m.at, m.k || 1, box));
+    }
+    return own.length && !same ? { ...q, boxes, new: true } : q;
+  });
+  for (const m of moved.values()) for (const x of m.links) if (x.k === undefined && x.to && x.e > x.s) out.push({ to: x.to, boxes: [boxFor(m.l, x.s, x.e, m.at, m.k || 1)], added: true });
+  return out;
+}
+// The box taken up by something the person added, on the page.
+function frame(o, assets) {
+  const im = assets["t:" + o.id], f = o.t === "text" && !im && face(o.font, o.bold, o.italic), rows = o.t === "text" ? o.text.split("\n") : [];
+  const w = o.t === "img" ? o.w0 * o.s : im ? im.w * o.s : Math.max(...rows.map(r => [...r].reduce((x, ch) => x + adv(f, f.encodeCharacter(ch.codePointAt(0))) * o.s, 0))), h = o.t === "img" ? o.h0 * o.s : im ? im.h * o.s : rows.length * 1.2 * o.s;
+  const r = o.a * Math.PI / 180, c = Math.round(Math.cos(r)), s = Math.round(Math.sin(r)); return flat([c, s, -s, c, o.x, o.y], [0, 0, w, h]);
+}
+const boxHit = (b, l) => b[0] < l.bbox[2] && b[2] > l.bbox[0] && Math.min(b[3], l.bbox[3]) - Math.max(b[1], l.bbox[1]) > (l.bbox[3] - l.bbox[1]) * .3;
 
 /* ---------- writing onto a page ---------- */
 // Fonts written into a file, with the letters each glyph stands for, so saved text can be searched, copied and edited again.
@@ -469,7 +578,7 @@ export function render({ p, edits: list = [], scale, blankFields = true }) {
     else {
       dropWork(p); if (work.size > 5) dropWork(work.keys().next().value);
       const d = open().asPDF();
-      try { notes = edits(d, p, list); } catch (e) { d.destroy(); throw e; }
+      try { const r = edits(d, p, list); notes = { ...r.notes, links: r.links.filter(q => q.new || q.added).map(({ k, to, boxes }) => ({ k, to, boxes })) }; } catch (e) { d.destroy(); throw e; }
       work.set(p, { key, doc: d, notes }); doc = d;
     }
   } else dropWork(p);
@@ -498,15 +607,20 @@ export function exportPdf({ state, assets = {}, flatten = false, password = "" }
     if (flatten) doc.bake(false, true);
     let erased = false;
     for (const { n: p, rot } of state.pages) {
-      const list = state.edits[p] || [], objs = state.objs[p] || [];
-      if (list.length) edits(doc, p, list);
+      const list = state.edits[p] || [], objs = state.objs[p] || [], aimed = state.links?.[p] || {}, cuts = objs.filter(o => o.t === "erase");
+      let L = null; // the page's links, once something here may touch them
+      if (list.length) L = edits(doc, p, list).links;
+      else if (cuts.length || objs.some(o => o.link) || Object.keys(aimed).length) { L = readLinks(doc, p); splitLinks(doc, p); }
       if (objs.length) {
-        const page = doc.loadPage(p), cuts = objs.filter(o => o.t === "erase");
+        const page = doc.loadPage(p);
         if (cuts.length) {
           erased = true;
           const hits = b => cuts.some(o => b[0] < o.x + o.w && b[2] > o.x && b[1] < o.y + o.h && b[3] > o.y);
           for (const w of [...page.getWidgets()]) if (hits(w.getBounds())) { wipeField(w.getObject()); page.deleteAnnotation(w); }
           for (const a of [...page.getAnnotations()]) if (hits(a.getBounds())) page.deleteAnnotation(a);
+          // a link's address is hidden text too: it goes with the words it was on
+          const deep = b => cuts.some(o => Math.min(b[2], o.x + o.w) - Math.max(b[0], o.x) > 1 && Math.min(b[3], o.y + o.h) - Math.max(b[1], o.y) > 1);
+          L = L.filter(q => { if (!q.boxes.some(deep)) return true; if (q.obj) forget(q.obj); return false; });
           for (const o of cuts) redact(page, [[o.x, o.y, o.x + o.w, o.y, o.x, o.y + o.h, o.x + o.w, o.y + o.h]], 2, 1);
           for (const k of ["Thumb", "PieceInfo", "Metadata"]) page.getObject().delete(k);
         }
@@ -518,6 +632,21 @@ export function exportPdf({ state, assets = {}, flatten = false, password = "" }
           const a = page.createAnnotation("Highlight"); a.setColor(o.color); a.setQuadPoints(o.quads); a.update();
         }
         page.destroy();
+        for (const o of objs) if (o.link && /^(text|img)$/.test(o.t)) L.push({ to: o.link, boxes: [frame(o, assets)] });
+      }
+      if (L) {
+        const page = doc.loadPage(p), inv = mu.Matrix.invert(page.getTransform()), done = []; page.destroy();
+        for (const q of L) {
+          const to = q.k !== undefined && q.k in aimed ? aimed[q.k] : q.obj ? null : q.to; // null: leave its target alone
+          if (to === "" || !q.boxes.length) { if (q.obj) forget(q.obj); continue; }
+          if (q.obj && !q.new) { if (to) aim(doc, q.obj, to); done.push(q.obj); continue; }
+          q.boxes.forEach((b, i) => { // one box each: many viewers ignore a link's finer outline
+            let o = i || !q.obj ? newLink(doc) : q.obj;
+            if (i && q.obj) q.obj.forEach((v, k) => { if (!/^(Rect|QuadPoints|StructParent|NM|P)$/.test(k)) o.put(k, v); });
+            o.delete("QuadPoints"); o.put("Rect", rectOf(doc, [b], inv)); if (to) aim(doc, o, to); done.push(o === q.obj ? o : doc.addObject(o));
+          });
+        }
+        putLinks(doc, p, done);
       }
       if (rot) {
         const po = doc.findPage(p), r = po.getInheritable("Rotate"), was = r.isNumber() ? r.asNumber() : 0;
