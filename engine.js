@@ -428,14 +428,14 @@ function redact(page, quads, image, art) {
 }
 function edits(doc, p, list) {
   const L = readLinks(doc, p); splitLinks(doc, p);
-  const page = doc.loadPage(p), notes = { fallback: false, squeezed: false }, moved = new Map();
+  const page = doc.loadPage(p), notes = { fallback: false, squeezed: false, by: {} }, moved = new Map();
   const { lines, used } = readLines(page), bounds = page.getBounds(), plans = [];
   for (const e of list) {
     const l = lines[e.i]; if (!l || !editable(l)) continue;
     let pl; try { pl = e.text.trim() && (e.font || e.size || e.color) ? planStyled(l, e, used, bounds) : planEdit(l, e.text, used, bounds); } catch (x) { x.line = e.i; page.destroy(); throw x; }
     moved.set(e.i, { l, at: pl.at, k: pl.k, links: e.links || linkShift(L.map(q => ({ k: q.k, ...stretch(l, q.boxes) })).filter(q => q.e), l.chars.map(c => c.c).join(""), e.text) });
     if (pl.same) continue;
-    plans.push(pl); notes.fallback ||= pl.fallback; notes.squeezed ||= pl.squeezed;
+    plans.push(pl); notes.by[e.i] = { fallback: pl.fallback, squeezed: pl.squeezed }; notes.fallback ||= pl.fallback; notes.squeezed ||= pl.squeezed;
   }
   const cut = plans.flatMap(x => x.cut);
   if (cut.length) redact(page, cut.map(thin), 0, 0);
