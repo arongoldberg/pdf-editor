@@ -22,7 +22,7 @@ header svg,nav svg,#acts svg,#bar svg{width:22px;height:22px;fill:none;stroke:cu
 #start button{min-height:50px}
 .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.between{justify-content:space-between}
 #resume{display:flex;gap:8px;margin-top:12px;max-width:420px}#cont{flex:1;background:#12305c;color:#fff;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#forget,#about{color:#fff;text-decoration:underline}#about{padding:0;margin-top:8px;font-size:14px;min-height:44px!important}
-dialog a{color:var(--blue)}#licText{margin:0;height:34vh;overflow:auto;white-space:pre-wrap;font:13px/1.45 "Ed Cousine",monospace;background:var(--fill);border-radius:8px;padding:12px}
+dialog a{color:var(--blue)}#licText{margin:0;height:34vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 "Ed Cousine",monospace;background:var(--fill);border-radius:8px;padding:12px}
 #start.drop{box-shadow:inset 0 0 0 6px #fff}
 @media(max-width:760px){#start{grid-template-columns:minmax(0,1fr);align-content:start;gap:8px;padding:16px 20px 32px}#art{height:38vh}}
 
@@ -55,7 +55,7 @@ header button{padding:0;flex:none}header .main{padding:0 20px;margin-left:6px}
 .th.over{background:var(--fill)}
 #adds{display:grid;gap:6px;padding:8px;border-top:1px solid var(--line)}#adds button{background:var(--fill);font-size:14px;padding:0 6px}
 
-#view{grid-area:view;overflow:auto;background:var(--desk);outline:0;touch-action:pan-x pan-y;overscroll-behavior:contain}
+#view{grid-area:view;overflow:auto;overflow-y:scroll;background:var(--desk);outline:0;touch-action:pan-x pan-y;overscroll-behavior:contain}
 #stack{display:flex;flex-direction:column;align-items:center;gap:18px;padding:18px 12px 40vh;width:max-content;min-width:100%}
 .page{position:relative;flex:none;background:#fff;box-shadow:0 3px 14px #0006}
 .sheet{position:absolute;left:50%;top:50%;overflow:hidden;color:#17181c;color-scheme:light}
