@@ -1,0 +1,172 @@
+[
+ {
+  "id": "arimo",
+  "name": "Arimo",
+  "label": "Arial style",
+  "files": {
+   "r": "arimo-r.ttf",
+   "b": "arimo-b.ttf",
+   "i": "arimo-i.ttf",
+   "z": "arimo-z.ttf"
+  },
+  "asc": 0.9053,
+  "desc": 0.2119,
+  "base": 0.9467
+ },
+ {
+  "id": "tinos",
+  "name": "Tinos",
+  "label": "Times style",
+  "files": {
+   "r": "tinos-r.ttf",
+   "b": "tinos-b.ttf",
+   "i": "tinos-i.ttf",
+   "z": "tinos-z.ttf"
+  },
+  "asc": 0.8911,
+  "desc": 0.2163,
+  "base": 0.9374
+ },
+ {
+  "id": "carlito",
+  "name": "EditorSansC",
+  "label": "Calibri style",
+  "files": {
+   "r": "sans-c-r.ttf",
+   "b": "sans-c-b.ttf",
+   "i": "sans-c-i.ttf",
+   "z": "sans-c-z.ttf"
+  },
+  "asc": 0.9521,
+  "desc": 0.2686,
+  "base": 0.9418
+ },
+ {
+  "id": "gelasio",
+  "name": "Gelasio",
+  "label": "Georgia style",
+  "files": {
+   "r": "gelasio-r.ttf",
+   "b": "gelasio-b.ttf",
+   "i": "gelasio-i.ttf",
+   "z": "gelasio-z.ttf"
+  },
+  "asc": 0.9277,
+  "desc": 0.3418,
+  "base": 0.893
+ },
+ {
+  "id": "caladea",
+  "name": "Caladea",
+  "label": "Cambria style",
+  "files": {
+   "r": "caladea-r.ttf",
+   "b": "caladea-b.ttf",
+   "i": "caladea-i.ttf",
+   "z": "caladea-z.ttf"
+  },
+  "asc": 0.9,
+  "desc": 0.25,
+  "base": 0.925
+ },
+ {
+  "id": "roboto",
+  "name": "Roboto",
+  "label": "Roboto",
+  "files": {
+   "r": "roboto-r.ttf",
+   "b": "roboto-b.ttf",
+   "i": "roboto-i.ttf",
+   "z": "roboto-z.ttf"
+  },
+  "asc": 0.9277,
+  "desc": 0.2441,
+  "base": 0.9418
+ },
+ {
+  "id": "cousine",
+  "name": "Cousine",
+  "label": "Courier style",
+  "files": {
+   "r": "cousine-r.ttf",
+   "b": "cousine-b.ttf",
+   "i": "cousine-i.ttf",
+   "z": "cousine-z.ttf"
+  },
+  "asc": 0.8325,
+  "desc": 0.3003,
+  "base": 0.8661
+ },
+ {
+  "id": "caveat",
+  "name": "Caveat",
+  "label": "Handwriting",
+  "files": {
+   "r": "caveat-r.ttf",
+   "b": "caveat-b.ttf"
+  },
+  "asc": 0.96,
+  "desc": 0.3,
+  "base": 0.93
+ },
+ {
+  "id": "great-vibes",
+  "name": "GreatVibes",
+  "label": "Formal",
+  "files": {
+   "r": "great-vibes-r.ttf"
+  },
+  "script": true,
+  "asc": 0.851,
+  "desc": 0.401,
+  "base": 0.825
+ },
+ {
+  "id": "allura",
+  "name": "Allura",
+  "label": "Flowing",
+  "files": {
+   "r": "allura-r.ttf"
+  },
+  "script": true,
+  "asc": 0.8,
+  "desc": 0.45,
+  "base": 0.775
+ },
+ {
+  "id": "sacramento",
+  "name": "EditorScriptLight",
+  "label": "Light",
+  "files": {
+   "r": "script-light-r.ttf"
+  },
+  "script": true,
+  "asc": 0.9302,
+  "desc": 0.5293,
+  "base": 0.8004
+ },
+ {
+  "id": "dancing-script",
+  "name": "EditorScriptLively",
+  "label": "Lively",
+  "files": {
+   "r": "script-lively-r.ttf"
+  },
+  "script": true,
+  "asc": 0.92,
+  "desc": 0.28,
+  "base": 0.92
+ },
+ {
+  "id": "homemade-apple",
+  "name": "HomemadeApple",
+  "label": "Handwritten",
+  "files": {
+   "r": "homemade-apple-r.ttf"
+  },
+  "script": true,
+  "asc": 1.2959,
+  "desc": 0.8457,
+  "base": 0.8251
+ }
+]
